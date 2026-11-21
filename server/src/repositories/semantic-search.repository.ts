@@ -23,12 +23,18 @@ export type SemanticSearchConfig = {
   model: string;
   dimensions: number;
   clipWeight: number;
+  minSimilarity: number;
+  clipMinSimilarity: number;
+  relativeCutoff: number;
   locale: string;
 };
 
 export type SemanticSearchSource = SearchDocumentSource & { id: string; sourceHash: string };
 
 type RankedList = { ids: string[]; weight: number };
+type ScoredCandidate = { id: string; similarity: number };
+type ClipCandidate = ScoredCandidate & { described: boolean };
+type Candidates = { semantic: ScoredCandidate[]; lexical: string[]; clip: ClipCandidate[] };
 
 const RECIPROCAL_RANK_CONSTANT = 60;
 const LEXICAL_WEIGHT = 1;
@@ -56,6 +62,9 @@ export const loadSemanticSearchConfig = (env: NodeJS.ProcessEnv = process.env): 
     model: env.IMMICH_SEMANTIC_SEARCH_MODEL?.trim() || 'bge-m3',
     dimensions: parseNumber(env.IMMICH_SEMANTIC_SEARCH_DIMENSIONS, 1024),
     clipWeight: parseNumber(env.IMMICH_SEMANTIC_SEARCH_CLIP_WEIGHT, 0.5),
+    minSimilarity: parseNumber(env.IMMICH_SEMANTIC_SEARCH_MIN_SIMILARITY, 0.4),
+    clipMinSimilarity: parseNumber(env.IMMICH_SEMANTIC_SEARCH_CLIP_MIN_SIMILARITY, 0.25),
+    relativeCutoff: parseNumber(env.IMMICH_SEMANTIC_SEARCH_RELATIVE_CUTOFF, 0.5),
     locale: getSearchLocale(),
   };
 };
@@ -72,6 +81,36 @@ export const fuseRankedLists = (lists: RankedList[]): string[] => {
     .toSorted(([idA, scoreA], [idB, scoreB]) => scoreB - scoreA || idA.localeCompare(idB))
     .map(([id]) => id);
 };
+
+const STRICTNESS_TOKEN = /^(\d{1,3})%$/;
+
+export const parseSearchStrictness = (query: string): { query: string; strictness?: number } => {
+  const tokens = query.trim().split(/\s+/);
+  const index = [0, tokens.length - 1].find((position) => STRICTNESS_TOKEN.test(tokens[position] ?? ''));
+  if (index === undefined || tokens.length < 2) {
+    return { query };
+  }
+
+  const percent = Number(STRICTNESS_TOKEN.exec(tokens[index])![1]);
+  return {
+    query: tokens.toSpliced(index, 1).join(' '),
+    strictness: Math.min(percent, 100) / 100,
+  };
+};
+
+export const relevanceThreshold = (similarities: number[], relative: number, floor: number) => {
+  if (similarities.length === 0) {
+    return Infinity;
+  }
+
+  const sorted = similarities.toSorted((a, b) => b - a);
+  const top = sorted[0];
+  const median = sorted[Math.floor(sorted.length / 2)];
+  return Math.max(floor, median + relative * (top - median));
+};
+
+const bySimilarity = (a: ScoredCandidate, b: ScoredCandidate) =>
+  b.similarity - a.similarity || a.id.localeCompare(b.id);
 
 const orderByIds = <T extends { id: string }>(items: T[], ids: string[]) => {
   const byId = new Map(items.map((item) => [item.id, item]));
@@ -251,7 +290,41 @@ export class SemanticSearchRepository {
     await sql`delete from smart_search_text where "assetId" = ${assetId}`.execute(this.db);
   }
 
-  async searchSmart(pagination: SearchPaginationOptions, options: SmartSearchOptions, query: string) {
+  private rankCandidates({ semantic, lexical, clip }: Candidates, strictness?: number) {
+    const { clipWeight, minSimilarity, clipMinSimilarity, relativeCutoff } = this.getConfig();
+    const explicit = strictness !== undefined;
+    const relative = strictness ?? relativeCutoff;
+
+    const semanticThreshold = relevanceThreshold(
+      semantic.map(({ similarity }) => similarity),
+      relative,
+      explicit ? 0 : minSimilarity,
+    );
+    const clipThreshold = relevanceThreshold(
+      clip.map(({ similarity }) => similarity),
+      relative,
+      explicit ? 0 : clipMinSimilarity,
+    );
+
+    return fuseRankedLists([
+      {
+        ids: semantic.filter(({ similarity }) => similarity >= semanticThreshold).map(({ id }) => id),
+        weight: SEMANTIC_WEIGHT,
+      },
+      { ids: lexical, weight: LEXICAL_WEIGHT },
+      {
+        ids: clip.filter(({ described, similarity }) => !described && similarity >= clipThreshold).map(({ id }) => id),
+        weight: clipWeight,
+      },
+    ]);
+  }
+
+  async searchSmart(
+    pagination: SearchPaginationOptions,
+    options: SmartSearchOptions,
+    query: string,
+    strictness?: number,
+  ) {
     const textEmbedding = await this.encodeQuery(query);
     if (!textEmbedding) {
       return null;
@@ -259,7 +332,6 @@ export class SemanticSearchRepository {
 
     const { clipWeight } = this.getConfig();
     const offset = (pagination.page - 1) * pagination.size;
-    const depth = Math.min(offset + pagination.size + 1, MAX_CANDIDATES);
 
     return this.db.transaction().execute(async (trx) => {
       await sql`set local vchordrq.probes = ${sql.lit(probes[VectorIndex.Clip])}`.execute(trx);
@@ -271,30 +343,33 @@ export class SemanticSearchRepository {
       const semantic = await base()
         .innerJoin(semanticTable, (join) => join.onRef('semantic.assetId', '=', 'asset.id'))
         .where(sql<SqlBool>`semantic.embedding is not null`)
-        .orderBy(sql`semantic.embedding <=> ${textEmbedding}`)
-        .limit(depth)
+        .select(sql<number>`1 - (semantic.embedding <=> ${textEmbedding})`.as('similarity'))
         .execute();
       const lexical = await base()
         .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
         .where(textMatchesAllTokens(sql.ref('asset_exif.description'), query))
         .orderBy(textRelevance(sql.ref('asset_exif.description'), query), 'desc')
         .orderBy('asset.id', 'asc')
-        .limit(depth)
+        .limit(MAX_CANDIDATES)
         .execute();
       const clip =
         clipWeight > 0
           ? await base()
               .innerJoin('smart_search', 'asset.id', 'smart_search.assetId')
-              .orderBy(sql`smart_search.embedding <=> ${options.embedding}`)
-              .limit(depth)
+              .leftJoin(semanticTable, (join) => join.onRef('semantic.assetId', '=', 'asset.id'))
+              .select(sql<number>`1 - (smart_search.embedding <=> ${options.embedding})`.as('similarity'))
+              .select(sql<boolean>`semantic.embedding is not null`.as('described'))
               .execute()
           : [];
 
-      const ids = fuseRankedLists([
-        { ids: semantic.map(({ id }) => id), weight: SEMANTIC_WEIGHT },
-        { ids: lexical.map(({ id }) => id), weight: LEXICAL_WEIGHT },
-        { ids: clip.map(({ id }) => id), weight: clipWeight },
-      ]).slice(offset, offset + pagination.size + 1);
+      const ids = this.rankCandidates(
+        {
+          semantic: semantic.toSorted(bySimilarity),
+          lexical: lexical.map(({ id }) => id),
+          clip: clip.toSorted(bySimilarity),
+        },
+        strictness,
+      ).slice(offset, offset + pagination.size + 1);
 
       if (ids.length === 0) {
         return paginationHelper([], pagination.size);
@@ -313,6 +388,7 @@ export class SemanticSearchRepository {
     options: Omit<AssetSearchBuilderV3Options, 'order'> & { embedding: string },
     scope: AssetSearchScope,
     query: string,
+    strictness?: number,
   ) {
     const textEmbedding = await this.encodeQuery(query);
     if (!textEmbedding) {
@@ -321,7 +397,6 @@ export class SemanticSearchRepository {
 
     const { clipWeight } = this.getConfig();
     const offset = pagination.skip ?? 0;
-    const depth = Math.min(offset + pagination.take + 1, MAX_CANDIDATES);
     const { filter } = options;
 
     return this.db.transaction().execute(async (trx) => {
@@ -334,29 +409,32 @@ export class SemanticSearchRepository {
       const semantic = await base()
         .innerJoin(semanticTable, (join) => join.onRef('semantic.assetId', '=', 'asset.id'))
         .where(sql<SqlBool>`semantic.embedding is not null`)
-        .orderBy(sql`semantic.embedding <=> ${textEmbedding}`)
-        .limit(depth)
+        .select(sql<number>`1 - (semantic.embedding <=> ${textEmbedding})`.as('similarity'))
         .execute();
       const lexical = await base()
         .where(textMatchesAllTokens(sql.ref('asset_exif.description'), query))
         .orderBy(textRelevance(sql.ref('asset_exif.description'), query), 'desc')
         .orderBy('asset.id', 'asc')
-        .limit(depth)
+        .limit(MAX_CANDIDATES)
         .execute();
       const clip =
         clipWeight > 0
           ? await base()
               .innerJoin('smart_search', 'asset.id', 'smart_search.assetId')
-              .orderBy(sql`smart_search.embedding <=> ${options.embedding}`)
-              .limit(depth)
+              .leftJoin(semanticTable, (join) => join.onRef('semantic.assetId', '=', 'asset.id'))
+              .select(sql<number>`1 - (smart_search.embedding <=> ${options.embedding})`.as('similarity'))
+              .select(sql<boolean>`semantic.embedding is not null`.as('described'))
               .execute()
           : [];
 
-      const ids = fuseRankedLists([
-        { ids: semantic.map(({ id }) => id), weight: SEMANTIC_WEIGHT },
-        { ids: lexical.map(({ id }) => id), weight: LEXICAL_WEIGHT },
-        { ids: clip.map(({ id }) => id), weight: clipWeight },
-      ]).slice(offset, offset + pagination.take + 1);
+      const ids = this.rankCandidates(
+        {
+          semantic: semantic.toSorted(bySimilarity),
+          lexical: lexical.map(({ id }) => id),
+          clip: clip.toSorted(bySimilarity),
+        },
+        strictness,
+      ).slice(offset, offset + pagination.take + 1);
 
       if (ids.length === 0) {
         return paginationHelper([], pagination.take);

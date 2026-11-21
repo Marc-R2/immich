@@ -19,8 +19,13 @@ server's `dist/` replaced, and the official machine-learning image is used as is
   table `smart_search` is untouched, so duplicate detection and "similar photos" keep working.
 - A query is answered by reciprocal rank fusion of three rankings with the same filters: text embedding
   (weight 1), all query words found in the description (weight 1, catches OCR text and names) and CLIP
-  (weight `IMMICH_SEMANTIC_SEARCH_CLIP_WEIGHT`, covers photos without a description). If the embedding
+  (weight `IMMICH_SEMANTIC_SEARCH_CLIP_WEIGHT`, only for photos without a text embedding). If the embedding
   service is unreachable, the search falls back to plain CLIP.
+- Vector search scores every photo, so both vector rankings are cut per query: a photo stays if its
+  similarity is at least `median + cutoff × (best − median)` of that query and at least the absolute minimum
+  (`IMMICH_SEMANTIC_SEARCH_MIN_SIMILARITY`, `..._CLIP_MIN_SIMILARITY`). A token like `80%` at the start or
+  end of the query (`Hund 80%`) sets the cutoff for that search and drops the absolute minimums: `0%` keeps
+  everything above the median, `100%` only the best match. The word ranking is never cut.
 - Re-indexing: `AssetMetadataExtracted` (upload, description/date/location edits through the API) queues
   the job `SmartSearchText` for the asset; every 5 minutes the microservices worker compares a hash of each
   asset's inputs (model, document version, description, people, place, month) with the stored one and
@@ -39,6 +44,9 @@ substring semantics.
 | `IMMICH_SEMANTIC_SEARCH_MODEL` | `bge-m3` | model name sent to the service |
 | `IMMICH_SEMANTIC_SEARCH_DIMENSIONS` | `1024` | embedding size; a change recreates `smart_search_text` |
 | `IMMICH_SEMANTIC_SEARCH_CLIP_WEIGHT` | `0.5` | weight of the CLIP ranking, `0` disables it |
+| `IMMICH_SEMANTIC_SEARCH_RELATIVE_CUTOFF` | `0.5` | default cutoff between median and best match (what `50%` in a query means) |
+| `IMMICH_SEMANTIC_SEARCH_MIN_SIMILARITY` | `0.4` | absolute minimum cosine similarity for the text ranking |
+| `IMMICH_SEMANTIC_SEARCH_CLIP_MIN_SIMILARITY` | `0.25` | absolute minimum for the CLIP ranking |
 | `IMMICH_SEARCH_LOCALE` | `en` | labels of the search document and the Postgres text search configuration (`de` → `german`) |
 
 Changing the model, the locale or the document format re-embeds every asset automatically.
