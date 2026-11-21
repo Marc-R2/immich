@@ -35,9 +35,42 @@ describe(`${SearchService.name} with semantic search`, () => {
       { page: 2, size: 50 },
       expect.objectContaining({ embedding: '[1, 2, 3]', userIds: [authStub.user1.user.id], visibility: 'not-locked' }),
       'Cora am Strand',
+      undefined,
     );
     expect(mocks.search.searchSmart).not.toHaveBeenCalled();
     expect(response.assets.nextPage).toBe('3');
+  });
+
+  it('should take the strictness from the query and strip it', async () => {
+    await sut.searchSmart(authStub.user1, { size: 50, query: 'Cora am Strand 80%' });
+
+    expect(mocks.machineLearning.encodeText).toHaveBeenCalledWith('Cora am Strand', expect.anything());
+    expect(semanticSearch.searchSmart).toHaveBeenCalledWith(
+      { page: 1, size: 50 },
+      expect.objectContaining({ query: 'Cora am Strand' }),
+      'Cora am Strand',
+      0.8,
+    );
+  });
+
+  it('should pass the strictness for the filter shape', async () => {
+    await sut.searchSmart(AuthFactory.create(), { size: 100, filter: {}, query: '30% Strand' });
+
+    expect(semanticSearch.searchSmartV3).toHaveBeenCalledWith(
+      { take: 100 },
+      expect.anything(),
+      expect.anything(),
+      'Strand',
+      0.3,
+    );
+  });
+
+  it('should keep a percent sign in the query when semantic search is disabled', async () => {
+    setup(false);
+
+    await sut.searchSmart(authStub.user1, { size: 50, query: 'Rabatt 80%' });
+
+    expect(mocks.machineLearning.encodeText).toHaveBeenCalledWith('Rabatt 80%', expect.anything());
   });
 
   it('should fall back to clip when the text embedding fails', async () => {
@@ -79,6 +112,7 @@ describe(`${SearchService.name} with semantic search`, () => {
       expect.objectContaining({ embedding: '[1, 2, 3]' }),
       expect.objectContaining({ userIds: [auth.user.id] }),
       'Strand',
+      undefined,
     );
     expect(mocks.search.searchSmartV3).not.toHaveBeenCalled();
   });

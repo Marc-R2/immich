@@ -24,7 +24,7 @@ import {
 } from 'src/dtos/search.dto.js';
 import { AssetOrder, AssetVisibility, Permission } from 'src/enum.js';
 import { AssetSearchScope, SmartSearchOptions } from 'src/repositories/search.repository.js';
-import { SemanticSearchRepository } from 'src/repositories/semantic-search.repository.js';
+import { SemanticSearchRepository, parseSearchStrictness } from 'src/repositories/semantic-search.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { requireElevatedPermission } from 'src/utils/access.js';
 import { getMyPartnerIds } from 'src/utils/asset.util.js';
@@ -169,9 +169,15 @@ export class SearchService extends BaseService {
     return items.map((item) => mapAsset(item, { auth }));
   }
 
-  async searchSmart(auth: AuthDto, dto: SmartSearchDto): Promise<SearchResponseDto> {
+  async searchSmart(auth: AuthDto, request: SmartSearchDto): Promise<SearchResponseDto> {
+    const { query, strictness } =
+      request.query && this.semanticSearchRepository?.isEnabled()
+        ? parseSearchStrictness(request.query)
+        : { query: request.query, strictness: undefined };
+    const dto = { ...request, query };
+
     if (isNewShapeRequest(dto)) {
-      return this.searchSmartV3(auth, dto);
+      return this.searchSmartV3(auth, dto, strictness);
     }
 
     if (dto.visibility === AssetVisibility.Locked) {
@@ -196,7 +202,7 @@ export class SearchService extends BaseService {
     };
     const { hasNextPage, items } =
       (dto.query && this.semanticSearchRepository?.isEnabled()
-        ? await this.semanticSearchRepository.searchSmart({ page, size }, options, dto.query)
+        ? await this.semanticSearchRepository.searchSmart({ page, size }, options, dto.query, strictness)
         : null) ?? (await this.searchRepository.searchSmart({ page, size }, options));
 
     return this.mapResponse(items, { auth }, { nextPage: hasNextPage ? (page + 1).toString() : null });
@@ -283,7 +289,7 @@ export class SearchService extends BaseService {
     return items.map((item) => mapAsset(item, { auth }));
   }
 
-  private async searchSmartV3(auth: AuthDto, dto: SmartSearchDto): Promise<SearchResponseDto> {
+  private async searchSmartV3(auth: AuthDto, dto: SmartSearchDto, strictness?: number): Promise<SearchResponseDto> {
     const { machineLearning } = await this.getConfig({ withCache: false });
     if (!isSmartSearchEnabled(machineLearning)) {
       throw new BadRequestException('Smart search is not enabled');
@@ -298,7 +304,7 @@ export class SearchService extends BaseService {
     const options = { filter, withExif: dto.withExif, embedding };
     const { items } =
       (dto.query && this.semanticSearchRepository?.isEnabled()
-        ? await this.semanticSearchRepository.searchSmartV3({ take: dto.size }, options, scope, dto.query)
+        ? await this.semanticSearchRepository.searchSmartV3({ take: dto.size }, options, scope, dto.query, strictness)
         : null) ?? (await this.searchRepository.searchSmartV3({ take: dto.size }, options, scope));
 
     return this.mapResponse(items, { auth });
