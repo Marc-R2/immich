@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { LRUMap } from 'mnemonist';
 import { AssetMapOptions, AssetResponseDto, MapAsset, mapAsset } from 'src/dtos/asset-response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
@@ -24,7 +24,8 @@ import {
   mapPlaces,
 } from 'src/dtos/search.dto.js';
 import { AssetOrder, AssetVisibility, Permission } from 'src/enum.js';
-import { AssetSearchScope } from 'src/repositories/search.repository.js';
+import { AssetSearchScope, SmartSearchOptions } from 'src/repositories/search.repository.js';
+import { SemanticSearchRepository } from 'src/repositories/semantic-search.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { requireElevatedPermission } from 'src/utils/access.js';
 import { getMyPartnerIds } from 'src/utils/asset.util.js';
@@ -40,6 +41,9 @@ import { applyLockedVisibilityPolicy, collectFilterIds } from 'src/utils/search-
 @Injectable()
 export class SearchService extends BaseService {
   private embeddingCache = new LRUMap<string, string>(100);
+
+  @Inject(SemanticSearchRepository)
+  protected semanticSearchRepository?: SemanticSearchRepository;
 
   async searchPerson(auth: AuthDto, dto: SearchPeopleDto): Promise<PersonResponseDto[]> {
     const people = await this.personRepository.getByName(auth.user.id, dto.name, { withHidden: dto.withHidden });
@@ -189,16 +193,17 @@ export class SearchService extends BaseService {
     const embedding = await this.resolveEmbedding(auth, dto, machineLearning);
     const page = dto.page ?? 1;
     const size = dto.size;
-    const { hasNextPage, items } = await this.searchRepository.searchSmart(
-      { page, size },
-      {
-        ...dto,
-        userIds: await userIds,
-        viewingUserId: auth.user.id,
-        embedding,
-        visibility: dto.visibility ?? (auth.session?.hasElevatedPermission ? undefined : 'not-locked'),
-      },
-    );
+    const options: SmartSearchOptions = {
+      ...dto,
+      userIds: await userIds,
+      viewingUserId: auth.user.id,
+      embedding,
+      visibility: dto.visibility ?? (auth.session?.hasElevatedPermission ? undefined : 'not-locked'),
+    };
+    const { hasNextPage, items } =
+      (dto.query && this.semanticSearchRepository?.isEnabled()
+        ? await this.semanticSearchRepository.searchSmart({ page, size }, options, dto.query)
+        : null) ?? (await this.searchRepository.searchSmart({ page, size }, options));
 
     return this.mapResponse(items, { auth }, { nextPage: hasNextPage ? (page + 1).toString() : null });
   }
@@ -297,9 +302,20 @@ export class SearchService extends BaseService {
       this.resolveEmbedding(auth, dto, machineLearning),
     ]);
 
+    const options = { filter, withExif: dto.withExif, embedding };
+    // the fused ranking has no distance to page by: semantic results are a single page without a cursor,
+    // a cursor (from a CLIP page) or a disabled/unreachable embedding service keeps upstream's CLIP search
+    const semantic =
+      dto.query && !cursor && this.semanticSearchRepository?.isEnabled()
+        ? await this.semanticSearchRepository.searchSmartV3({ take: dto.size }, options, scope, dto.query)
+        : null;
+    if (semantic) {
+      return this.mapResponse(semantic.items, { auth }, { nextCursor: null });
+    }
+
     const { hasNextPage, items } = await this.searchRepository.searchSmartV3(
       { take: dto.size, cursor },
-      { filter, withExif: dto.withExif, embedding },
+      options,
       scope,
     );
 
