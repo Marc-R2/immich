@@ -9,6 +9,9 @@ const config: SemanticSearchConfig = {
   model: 'bge-m3',
   dimensions: 1024,
   clipWeight: 0.5,
+  minSimilarity: 0.4,
+  clipMinSimilarity: 0.25,
+  relativeCutoff: 0.5,
   locale: 'de',
 };
 
