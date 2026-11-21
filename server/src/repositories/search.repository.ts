@@ -22,6 +22,7 @@ import {
   withSearchOrder,
 } from 'src/utils/database.js';
 import { paginationHelper, type PaginationOptions } from 'src/utils/pagination.js';
+import { textRelevance } from 'src/utils/text-search.js';
 
 export interface SearchAssetIdOptions {
   checksum?: Buffer;
@@ -229,6 +230,9 @@ export class SearchRepository {
     const orderDirection = (options.orderDirection?.toLowerCase() || 'desc') as OrderByDirection;
     const items = await searchAssetBuilderLegacy(this.db, options)
       .select(columns.searchAsset)
+      .$if(!!options.description, (qb) =>
+        qb.orderBy(textRelevance(sql.ref('asset_exif.description'), options.description!), 'desc'),
+      )
       .orderBy('asset.fileCreatedAt', orderDirection)
       .orderBy('asset.id', orderDirection)
       .limit(pagination.size + 1)
