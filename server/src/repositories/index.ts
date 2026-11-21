@@ -40,6 +40,7 @@ import { PluginRepository } from 'src/repositories/plugin.repository.js';
 import { ProcessRepository } from 'src/repositories/process.repository.js';
 import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { SearchRepository } from 'src/repositories/search.repository.js';
+import { SemanticSearchRepository } from 'src/repositories/semantic-search.repository.js';
 import { ServerInfoRepository } from 'src/repositories/server-info.repository.js';
 import { SessionRepository } from 'src/repositories/session.repository.js';
 import { SharedLinkAssetRepository } from 'src/repositories/shared-link-asset.repository.js';
@@ -103,6 +104,7 @@ export const repositories = [
   ProcessRepository,
   ResourceRepository,
   SearchRepository,
+  SemanticSearchRepository,
   SessionRepository,
   ServerInfoRepository,
   SharedLinkRepository,
