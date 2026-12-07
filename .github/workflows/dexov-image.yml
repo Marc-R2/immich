@@ -3,6 +3,10 @@ name: Dexov server image
 on:
   push:
     branches: [dexov]
+  # rebases of the patch set (dexov-sync-* branches) are tested before they replace dexov
+  pull_request:
+    branches: [dexov]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -27,6 +31,7 @@ jobs:
   build:
     name: Build and push
     needs: test
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/dexov' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

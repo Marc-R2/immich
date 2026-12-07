@@ -5,13 +5,13 @@ UPSTREAM=https://github.com/immich-app/immich.git
 BRANCH=dexov
 
 usage() {
-  echo "usage: dexov/update.sh <upstream tag, e.g. v3.4.3>" >&2
-  echo "Rebases the $BRANCH patches onto the tag, runs the server tests and pushes the branch." >&2
+  echo "usage: dexov/update.sh [main | <upstream tag, e.g. v4.0.0>]   (default: main)" >&2
+  echo "Rebases the $BRANCH patches onto upstream main or a tag, runs the server tests and pushes the branch." >&2
   exit 1
 }
 
-TARGET="${1:-}"
-[ -n "$TARGET" ] || usage
+TARGET="${1:-main}"
+case "$TARGET" in -h | --help) usage ;; esac
 
 cd "$(dirname "$0")/.."
 
@@ -21,15 +21,29 @@ if [ -n "$(git status --porcelain --untracked-files=no -- . ':!e2e/test-assets')
 fi
 
 git switch "$BRANCH"
-CURRENT="v$(jq -r .version server/package.json)"
+git fetch origin "$BRANCH"
+OLD="$(git rev-parse "origin/$BRANCH")"
+git fetch --tags "$UPSTREAM" "+refs/heads/main:refs/remotes/upstream/main"
+if [ "$TARGET" = main ]; then
+  ONTO=upstream/main
+else
+  ONTO="refs/tags/$TARGET"
+fi
 
-git fetch --no-tags "$UPSTREAM" "refs/tags/$CURRENT:refs/tags/$CURRENT" "refs/tags/$TARGET:refs/tags/$TARGET"
+# The patches are the commits of dexov that are on neither upstream main nor an upstream release tag;
+# their parent is the old base, whether dexov sat on main or on a release branch.
+mapfile -t PATCHES < <(git rev-list --reverse "$BRANCH" --not upstream/main $(git tag -l 'v*'))
+if [ "${#PATCHES[@]}" -eq 0 ]; then
+  echo "No dexov patches found on $BRANCH." >&2
+  exit 1
+fi
+BASE="$(git rev-parse "${PATCHES[0]}^")"
 
-if [ "$CURRENT" = "$TARGET" ]; then
+if [ "$(git rev-parse "$BASE")" = "$(git rev-parse "$ONTO^{commit}")" ]; then
   echo "$BRANCH is already based on $TARGET."
 else
-  echo "Rebasing $BRANCH from $CURRENT onto $TARGET ($(git rev-list --count "$CURRENT..$BRANCH") commits)."
-  if ! git rebase --onto "$TARGET" "$CURRENT" "$BRANCH"; then
+  echo "Rebasing ${#PATCHES[@]} commits of $BRANCH from $(git describe --tags "$BASE") onto $TARGET."
+  if ! git rebase --onto "$ONTO" "$BASE" "$BRANCH"; then
     echo >&2
     echo "The rebase stopped on a conflict. Resolve it, 'git rebase --continue', then run this script again." >&2
     exit 1
@@ -38,7 +52,11 @@ fi
 
 dexov/test.sh
 
+VERSION="v$(jq -r .version server/package.json)"
+if [ "$OLD" != "$(git rev-parse HEAD)" ]; then
+  git push origin "$OLD:refs/heads/$BRANCH-backup-$(date +%F)"
+fi
 git push --force-with-lease origin "$BRANCH"
 echo
-echo "Pushed. CI builds ghcr.io/marc-r2/immich-server:$TARGET-dexov; then bump the server and machine-learning"
-echo "images to $TARGET in dexov-infra (kubernetes/homelab/apps/immich/kustomization.yaml)."
+echo "Pushed. CI builds ghcr.io/marc-r2/immich-server:$VERSION-dexov. For a stable release, bump the server and"
+echo "machine-learning images to $VERSION together in dexov-infra (kubernetes/homelab/apps/immich/kustomization.yaml)."
