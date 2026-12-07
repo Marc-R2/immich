@@ -1,6 +1,6 @@
 # Dexov patches on top of Immich
 
-The `dexov` branch of `Marc-R2/immich` is an upstream release tag plus a small patch set. It is built into
+The `dexov` branch of `Marc-R2/immich` is upstream `main` (rebased weekly; a release tag also works) plus a small patch set. It is built into
 `ghcr.io/marc-r2/immich-server:<tag>-dexov` (and an immutable `<tag>-dexov-<commit>`) by
 `.github/workflows/dexov-image.yml` and deployed by `dexov-infra` (`kubernetes/homelab/apps/immich/`).
 The web, mobile and machine-learning parts are untouched: the image is the official server image with the
@@ -63,17 +63,23 @@ with CLIP fallback), `server/src/repositories/search.repository.ts` (relevance o
 (`@Inject`), so `BaseService` and the test helpers stay unchanged. The OpenAPI spec is not regenerated:
 the only API-visible change is the extra `JobName` value.
 
-## Updating to a new Immich release
+## Updating to upstream main or a release
 
 ```bash
-dexov/update.sh v3.4.3
+dexov/update.sh          # upstream main (the weekly scheduled task does the same)
+dexov/update.sh v4.0.0   # or a release tag
 ```
 
-It fetches the tag from `immich-app/immich`, rebases the patches onto it, runs the server typecheck, lint and
-unit tests in the Immich build image, and force-pushes `dexov`. CI then builds and pushes the image. In
-`dexov-infra`, bump the server image (`ghcr.io/marc-r2/immich-server:v3.4.3-dexov`) and the
-machine-learning image (`v3.4.3`) together; Renovate's machine-learning PR is the reminder that a release
-is out. On a rebase conflict, resolve it, `git rebase --continue` and run the script again.
+The patches are the commits of `dexov` that are on neither upstream `main` nor a release tag; the script
+rebases them onto the target, runs `dexov/test.sh` (prettier, typecheck, lint and unit tests in the Immich build
+image; `@immich/native-core` is built first with the `native` stage of `server/Dockerfile`), pushes the old
+`dexov` as `dexov-backup-<date>` and force-pushes `dexov`. CI tests again and builds
+`ghcr.io/marc-r2/immich-server:v<server/package.json version>-dexov` (plus `-dexov-<sha7>`) on top of the official
+image of that version, so the version in `server/package.json` must have an official image (on `main` it is the
+last tag, e.g. `v4.0.0-rc.0`). A PR against `dexov` (branch `dexov-sync-<date>`) runs the tests without pushing an
+image. Only stable releases go into `dexov-infra`: bump the server image (`…:v4.0.0-dexov`) and the
+machine-learning image (`v4.0.0`) together; Renovate's machine-learning PR is the reminder that a release is out.
+On a rebase conflict, resolve it, `git rebase --continue` and run the script again.
 
 To drop the patches, deploy the official server image again; `DROP TABLE smart_search_text` removes the
 only database change.
