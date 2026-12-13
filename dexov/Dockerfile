@@ -1,11 +1,6 @@
-ARG IMMICH_VERSION
-
-FROM server-build AS build
-
-FROM ghcr.io/immich-app/immich-server:${IMMICH_VERSION}
-
-RUN rm -rf /usr/src/app/server/dist
-COPY --from=build /output/server-pruned/dist /usr/src/app/server/dist
+# The full upstream image (server, web, cli, plugins) built from the dexov sources by server/Dockerfile, so
+# web, server and their node_modules (including @immich/native-core) always come from the same commit.
+FROM immich-build
 
 ARG BUILD_SOURCE_COMMIT
 ENV IMMICH_REPOSITORY=Marc-R2/immich \
