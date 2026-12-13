@@ -1,9 +1,10 @@
 name: Dexov server image
 
 on:
+  # rebases of the patch set are pushed to dexov-sync-* and tested (build without push) before they
+  # replace dexov; a rebase PR conflicts with the old dexov, so pull_request runs would never start
   push:
-    branches: [dexov]
-  # rebases of the patch set (dexov-sync-* branches) are tested before they replace dexov
+    branches: [dexov, 'dexov-sync-*']
   pull_request:
     branches: [dexov]
   workflow_dispatch:
@@ -48,7 +49,7 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - if: ${{ github.event_name != 'pull_request' }}
+      - if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/dexov' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io

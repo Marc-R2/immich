@@ -77,8 +77,9 @@ rebases them onto the target, runs `dexov/test.sh` (prettier, typecheck, lint an
 image; `@immich/native-core` is built first with the `native` stage of `server/Dockerfile`), pushes the old
 `dexov` as `dexov-backup-<date>` and force-pushes `dexov`. CI tests again and builds
 `ghcr.io/marc-r2/immich-server:v<server/package.json version>-dexov` (plus the immutable `-dexov-<sha7>`; on `main` the
-version is the last tag, e.g. `v4.0.0-rc.0`, so deploy the `-dexov-<sha7>` tag). A PR against `dexov` (branch
-`dexov-sync-<date>`) runs the tests and builds the image without pushing it. Only stable releases go into `dexov-infra`: bump the server image (`…:v4.0.0-dexov`) and the
+version is the last tag, e.g. `v4.0.0-rc.0`, so deploy the `-dexov-<sha7>` tag). A push to a
+`dexov-sync-<date>` branch (the weekly rebase) runs the tests and builds the image without pushing it; a PR from it
+against `dexov` conflicts with the old history, so it gets no `pull_request` run. Only stable releases go into `dexov-infra`: bump the server image (`…:v4.0.0-dexov`) and the
 machine-learning image (`v4.0.0`) together; Renovate's machine-learning PR is the reminder that a release is out.
 On a rebase conflict, resolve it, `git rebase --continue` and run the script again.
 
