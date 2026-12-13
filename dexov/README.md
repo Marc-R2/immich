@@ -3,8 +3,10 @@
 The `dexov` branch of `Marc-R2/immich` is upstream `main` (rebased weekly; a release tag also works) plus a small patch set. It is built into
 `ghcr.io/marc-r2/immich-server:<tag>-dexov` (and an immutable `<tag>-dexov-<commit>`) by
 `.github/workflows/dexov-image.yml` and deployed by `dexov-infra` (`kubernetes/homelab/apps/immich/`).
-The web, mobile and machine-learning parts are untouched: the image is the official server image with the
-server's `dist/` replaced, and the official machine-learning image is used as is.
+The web, mobile and machine-learning parts are untouched: the image is built from the dexov sources with
+upstream's own `server/Dockerfile` (server, web, cli, plugins from the same commit, so an API change on `main`
+cannot leave an older web UI or missing `node_modules` behind), and the official machine-learning image is used
+as is.
 
 ## What the patches change
 
@@ -74,10 +76,9 @@ The patches are the commits of `dexov` that are on neither upstream `main` nor a
 rebases them onto the target, runs `dexov/test.sh` (prettier, typecheck, lint and unit tests in the Immich build
 image; `@immich/native-core` is built first with the `native` stage of `server/Dockerfile`), pushes the old
 `dexov` as `dexov-backup-<date>` and force-pushes `dexov`. CI tests again and builds
-`ghcr.io/marc-r2/immich-server:v<server/package.json version>-dexov` (plus `-dexov-<sha7>`) on top of the official
-image of that version, so the version in `server/package.json` must have an official image (on `main` it is the
-last tag, e.g. `v4.0.0-rc.0`). A PR against `dexov` (branch `dexov-sync-<date>`) runs the tests without pushing an
-image. Only stable releases go into `dexov-infra`: bump the server image (`…:v4.0.0-dexov`) and the
+`ghcr.io/marc-r2/immich-server:v<server/package.json version>-dexov` (plus the immutable `-dexov-<sha7>`; on `main` the
+version is the last tag, e.g. `v4.0.0-rc.0`, so deploy the `-dexov-<sha7>` tag). A PR against `dexov` (branch
+`dexov-sync-<date>`) runs the tests and builds the image without pushing it. Only stable releases go into `dexov-infra`: bump the server image (`…:v4.0.0-dexov`) and the
 machine-learning image (`v4.0.0`) together; Renovate's machine-learning PR is the reminder that a release is out.
 On a rebase conflict, resolve it, `git rebase --continue` and run the script again.
 

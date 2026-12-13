@@ -1,4 +1,4 @@
-variable "IMMICH_VERSION" {
+variable "BUILD_ID" {
   default = ""
 }
 
@@ -10,20 +10,24 @@ variable "TAGS" {
   default = "immich-server:dexov"
 }
 
-target "server-build" {
+target "immich-build" {
   context    = "."
   dockerfile = "server/Dockerfile"
-  target     = "server"
+  args = {
+    BUILD_ID            = BUILD_ID
+    BUILD_IMAGE         = "ghcr.io/marc-r2/immich-server"
+    BUILD_SOURCE_REF    = "dexov"
+    BUILD_SOURCE_COMMIT = BUILD_SOURCE_COMMIT
+  }
 }
 
 target "default" {
   context    = "."
   dockerfile = "dexov/Dockerfile"
   contexts = {
-    server-build = "target:server-build"
+    immich-build = "target:immich-build"
   }
   args = {
-    IMMICH_VERSION      = IMMICH_VERSION
     BUILD_SOURCE_COMMIT = BUILD_SOURCE_COMMIT
   }
   tags = split(",", TAGS)
