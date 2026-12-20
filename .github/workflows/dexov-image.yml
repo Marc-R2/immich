@@ -4,7 +4,7 @@ on:
   # rebases of the patch set are pushed to dexov-sync-* and tested (build without push) before they
   # replace dexov; a rebase PR conflicts with the old dexov, so pull_request runs would never start
   push:
-    branches: [dexov, 'dexov-sync-*']
+    branches: [dexov, 'dexov-sync-*', 'dexov-release-*']
   pull_request:
     branches: [dexov]
   workflow_dispatch:
