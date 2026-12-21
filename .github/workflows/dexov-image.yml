@@ -1,12 +1,13 @@
 name: Dexov server image
 
+# CI minutes are scarce: this runs once per update of the patch set, nowhere else.
+# - The weekly update pushes the rebased patches to a dexov-sync-<date> branch; that push tests the server and, only
+#   if the tests pass, builds and pushes the image. Promoting the same commit to dexov needs no second run.
+# - No pull_request trigger: PRs in this fork would also start upstream's PR workflows, so there are none.
+# - One job: native-core (Rust) is compiled once and shared by the tests and the image build via the GHA cache.
 on:
-  # rebases of the patch set are pushed to dexov-sync-* and tested (build without push) before they
-  # replace dexov; a rebase PR conflicts with the old dexov, so pull_request runs would never start
   push:
-    branches: [dexov, 'dexov-sync-*']
-  pull_request:
-    branches: [dexov]
+    branches: ['dexov-sync-*']
   workflow_dispatch:
 
 concurrency:
@@ -16,23 +17,10 @@ concurrency:
 permissions: {}
 
 jobs:
-  test:
-    name: Server unit tests
+  image:
+    name: Test, build and push
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Typecheck, lint and test the server
-        run: dexov/test.sh
-
-  build:
-    name: Build and push
-    needs: test
-    runs-on: ubuntu-latest
+    timeout-minutes: 150
     permissions:
       contents: read
       packages: write
@@ -49,8 +37,24 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/dexov' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      - name: Build native-core
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: server/Dockerfile
+          target: native
+          platforms: linux/amd64
+          load: true
+          tags: immich-dexov-native:test
+          cache-from: type=gha,scope=dexov
+          cache-to: type=gha,scope=dexov,mode=max
+
+      - name: Typecheck, lint and test the server
+        env:
+          DEXOV_NATIVE_IMAGE: immich-dexov-native:test
+        run: dexov/test.sh
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
@@ -64,9 +68,8 @@ jobs:
         with:
           source: .
           files: dexov/docker-bake.hcl
-          # pull requests against dexov build the image as a test but push nothing
-          push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/dexov' }}
+          push: true
           set: |
             *.platform=linux/amd64
-            *.cache-from=type=gha
-            *.cache-to=type=gha,mode=max
+            *.cache-from=type=gha,scope=dexov
+            *.cache-to=type=gha,scope=dexov,mode=max

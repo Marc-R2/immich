@@ -5,12 +5,12 @@ UPSTREAM=https://github.com/immich-app/immich.git
 BRANCH=dexov
 
 usage() {
-  echo "usage: dexov/update.sh [main | <upstream tag, e.g. v4.0.0>]   (default: main)" >&2
-  echo "Rebases the $BRANCH patches onto upstream main or a tag, runs the server tests and pushes the branch." >&2
+  echo "usage: dexov/update.sh [<upstream tag, e.g. v4.0.1> | main]   (default: the latest stable release)" >&2
+  echo "Rebases the $BRANCH patches onto an upstream release (or main), runs the server tests and pushes the branch." >&2
   exit 1
 }
 
-TARGET="${1:-main}"
+TARGET="${1:-}"
 case "$TARGET" in -h | --help) usage ;; esac
 
 cd "$(dirname "$0")/.."
@@ -24,6 +24,9 @@ git switch "$BRANCH"
 git fetch origin "$BRANCH"
 OLD="$(git rev-parse "origin/$BRANCH")"
 git fetch --tags "$UPSTREAM" "+refs/heads/main:refs/remotes/upstream/main"
+if [ -z "$TARGET" ]; then
+  TARGET="$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
+fi
 if [ "$TARGET" = main ]; then
   ONTO=upstream/main
 else
@@ -53,9 +56,13 @@ fi
 dexov/test.sh
 
 VERSION="v$(jq -r .version server/package.json)"
-if [ "$OLD" != "$(git rev-parse HEAD)" ]; then
-  git push origin "$OLD:refs/heads/$BRANCH-backup-$(date +%F)"
+if [ "$OLD" = "$(git rev-parse HEAD)" ]; then
+  echo "Nothing changed, nothing pushed (and no CI run)."
+  exit 0
 fi
+# CI only runs on dexov-sync-* pushes (tests, then builds and pushes the image); dexov itself starts no run
+git push origin "HEAD:refs/heads/$BRANCH-sync-$(date +%F)"
+git push origin "$OLD:refs/heads/$BRANCH-backup-$(date +%F)"
 git push --force-with-lease origin "$BRANCH"
 echo
 echo "Pushed. CI builds ghcr.io/marc-r2/immich-server:$VERSION-dexov. For a stable release, bump the server and"

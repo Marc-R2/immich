@@ -3,11 +3,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BASE_IMAGE="$(awk '/^FROM ghcr.io\/immich-app\/base-server-dev/ {print $2; exit}' "$ROOT/server/Dockerfile")"
-NATIVE_IMAGE=immich-dexov-native:test
+NATIVE_IMAGE="${DEXOV_NATIVE_IMAGE:-immich-dexov-native:test}"
 
 # The server imports @immich/native-core (Rust + libvips). Build it with upstream's own Dockerfile stage, so the
 # Rust toolchain and libvips are exactly the ones of the release image, and copy the addon into the checkout.
-docker build --file "$ROOT/server/Dockerfile" --target native --tag "$NATIVE_IMAGE" "$ROOT"
+# CI builds that stage itself (cached, shared with the image build) and passes it in DEXOV_NATIVE_IMAGE.
+if [ -z "${DEXOV_NATIVE_IMAGE:-}" ]; then
+  docker build --file "$ROOT/server/Dockerfile" --target native --tag "$NATIVE_IMAGE" "$ROOT"
+fi
 rm -rf "$ROOT/native/crates/native_core_node/dist"
 docker run --rm --user "$(id -u):$(id -g)" -v "$ROOT/native/crates/native_core_node":/out "$NATIVE_IMAGE" \
   cp -r /usr/src/app/native/crates/native_core_node/dist /out/dist

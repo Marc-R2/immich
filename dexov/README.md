@@ -1,10 +1,10 @@
 # Dexov patches on top of Immich
 
-The `dexov` branch of `Marc-R2/immich` is upstream `main` (rebased weekly; a release tag also works) plus a small patch set. It is built into
+The `dexov` branch of `Marc-R2/immich` is the latest stable upstream release (checked weekly; `main` also works) plus a small patch set. It is built into
 `ghcr.io/marc-r2/immich-server:<tag>-dexov` (and an immutable `<tag>-dexov-<commit>`) by
 `.github/workflows/dexov-image.yml` and deployed by `dexov-infra` (`kubernetes/homelab/apps/immich/`).
 The web, mobile and machine-learning parts are untouched: the image is built from the dexov sources with
-upstream's own `server/Dockerfile` (server, web, cli, plugins from the same commit, so an API change on `main`
+upstream's own `server/Dockerfile` (server, web, cli, plugins from the same commit, so an API change
 cannot leave an older web UI or missing `node_modules` behind), and the official machine-learning image is used
 as is.
 
@@ -65,21 +65,28 @@ with CLIP fallback), `server/src/repositories/search.repository.ts` (relevance o
 (`@Inject`), so `BaseService` and the test helpers stay unchanged. The OpenAPI spec is not regenerated:
 the only API-visible change is the extra `JobName` value.
 
-## Updating to upstream main or a release
+## Updating to a new release
 
 ```bash
-dexov/update.sh          # upstream main (the weekly scheduled task does the same)
-dexov/update.sh v4.0.0   # or a release tag
+dexov/update.sh          # the latest stable upstream release (the weekly scheduled task does the same)
+dexov/update.sh v4.0.1   # a given tag, or `main`
 ```
 
 The patches are the commits of `dexov` that are on neither upstream `main` nor a release tag; the script
 rebases them onto the target, runs `dexov/test.sh` (prettier, typecheck, lint and unit tests in the Immich build
-image; `@immich/native-core` is built first with the `native` stage of `server/Dockerfile`), pushes the old
-`dexov` as `dexov-backup-<date>` and force-pushes `dexov`. CI tests again and builds
-`ghcr.io/marc-r2/immich-server:v<server/package.json version>-dexov` (plus the immutable `-dexov-<sha7>`; on `main` the
-version is the last tag, e.g. `v4.0.0-rc.0`, so deploy the `-dexov-<sha7>` tag). A push to a
-`dexov-sync-<date>` branch (the weekly rebase) runs the tests and builds the image without pushing it; a PR from it
-against `dexov` conflicts with the old history, so it gets no `pull_request` run. Only stable releases go into `dexov-infra`: bump the server image (`…:v4.0.0-dexov`) and the
+image; `@immich/native-core` is built first with the `native` stage of `server/Dockerfile`), pushes the result to
+`dexov-sync-<date>`, the old `dexov` to `dexov-backup-<date>` and force-pushes `dexov`. If nothing changed it pushes
+nothing.
+
+CI minutes are kept to a minimum: `.github/workflows/dexov-image.yml` runs only on a push to `dexov-sync-*` (or by
+hand), once per update. A single job builds native-core once (GitHub Actions cache, shared with the image build),
+runs the tests and only then builds and pushes `ghcr.io/marc-r2/immich-server:v<server/package.json version>-dexov`
+and the immutable `-dexov-<sha7>`. Pushing `dexov` starts no run. All upstream workflows are disabled in the fork
+(Actions → workflow → "Disable workflow"; a workflow file upstream adds later starts out enabled, so disable it
+too), `main` of the fork is not synced, and there are no PRs in the fork, because a PR would start upstream's PR
+workflows.
+
+Only stable releases go into `dexov-infra`: bump the server image (`…:v4.0.0-dexov`) and the
 machine-learning image (`v4.0.0`) together; Renovate's machine-learning PR is the reminder that a release is out.
 On a rebase conflict, resolve it, `git rebase --continue` and run the script again.
 
